@@ -649,7 +649,20 @@ groups.forEach(([group,items])=>{
 function peso(n){return '₱'+n.toLocaleString('en-PH')}
 function selections(){return [...document.querySelectorAll('.qty input')].filter(x=>+x.value>0).map(x=>({name:x.dataset.name,qty:+x.value,price:+x.dataset.price}))}
 function update(){const total=selections().reduce((s,x)=>s+x.qty*x.price,0);document.getElementById('total').textContent=peso(total)}
-const orders=[];
+// Keep meal orders after refresh in this browser/device.
+const orderStoreKey='albursMealOrders2026';
+let orders=[];
+try {
+ const savedOrders=JSON.parse(localStorage.getItem(orderStoreKey)||'[]');
+ if(Array.isArray(savedOrders)) orders=savedOrders;
+} catch(e) { orders=[]; }
+function saveOrders(){
+ try { localStorage.setItem(orderStoreKey,JSON.stringify(orders)); }
+ catch(e) {
+  const status=document.getElementById('orderStatus');
+  if(status) status.textContent='Warning: this browser could not save orders. Check browser storage settings.';
+ }
+}
 function renderOrders(){
  document.getElementById('orderCount').textContent=orders.length;
  const total=orders.reduce((sum,o)=>sum+o.total,0);
@@ -666,7 +679,7 @@ function renderOrders(){
   const heading=document.createElement('strong');heading.textContent=o.name+' — '+peso(o.total);card.appendChild(heading);
   const detail=document.createElement('div');detail.className='small';detail.textContent=o.items.map(x=>x.qty+' × '+x.name).join(', ');card.appendChild(detail);
   const remove=document.createElement('button');remove.type='button';remove.className='remove-order';remove.textContent='Remove';
-  remove.addEventListener('click',()=>{orders.splice(i,1);renderOrders();});
+  remove.addEventListener('click',()=>{orders.splice(i,1);saveOrders();renderOrders();});
   card.appendChild(remove);individual.appendChild(card);
  });}
  const summary=document.getElementById('masterSummary');summary.innerHTML='';
@@ -692,10 +705,11 @@ document.getElementById('addOrder').addEventListener('click',()=>{
  if(!name){document.getElementById('status').textContent='Please enter the person’s name.';return}
  if(!chosen.length){document.getElementById('status').textContent='Please select at least one menu item.';return}
  orders.push({name,items:chosen,total:chosen.reduce((sum,x)=>sum+x.qty*x.price,0)});
+ saveOrders();
  document.getElementById('person').value='';
  document.querySelectorAll('.qty input').forEach(x=>x.value=0);update();renderOrders();document.getElementById('status').textContent='Order added. You can enter the next person.';
 });
-document.getElementById('clearOrders').addEventListener('click',()=>{if(confirm('Clear every order in the consolidated list?')){orders.length=0;renderOrders();document.getElementById('orderStatus').textContent='All orders cleared.'}});
+document.getElementById('clearOrders').addEventListener('click',()=>{if(confirm('Clear every order in the consolidated list?')){orders.length=0;saveOrders();renderOrders();document.getElementById('orderStatus').textContent='All orders cleared.'}});
 document.getElementById('reset').addEventListener('click',()=>{document.querySelectorAll('.qty input').forEach(x=>x.value=0);document.querySelectorAll('input[name="manita"]').forEach(x=>x.checked=false);update();document.getElementById('status').textContent='Current selections cleared.'});
 const voteStoreKey='albursManitaVotes2026';
 let votes=[];
@@ -719,6 +733,7 @@ document.getElementById('clearVotes').addEventListener('click',()=>{
  if(confirm('Clear all Manita-Manita responses?')){votes=[];saveVotes();renderVotes();document.getElementById('pollStatus').textContent='Poll responses cleared.';}
 });
 renderVotes();
+renderOrders();
 // Organizer tools: persist locally in this browser.
 const readStore=(key)=>{try{return JSON.parse(localStorage.getItem(key)||'[]')}catch(e){return []}};
 const writeStore=(key,data)=>{try{localStorage.setItem(key,JSON.stringify(data))}catch(e){}};
