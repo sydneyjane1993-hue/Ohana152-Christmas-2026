@@ -489,7 +489,7 @@ main.wrap .panel {
 <p class="small">Choose your food and drinks ahead of time. Select the quantity for each item; the estimated total will update automatically.</p>
 <label for="person"><strong>Name of the person placing this order</strong></label>
 <input id="person" placeholder="Enter name" style="width:100%;padding:12px;border:1px solid #cbd3cf;border-radius:9px;margin:5px 0 12px;font:inherit" type="text"/>
-<p class="note">Enter each person's name and selections. The organizer's order list will show who ordered what; the restaurant summary below will show only combined items and quantities, without names.</p>
+<p class="note">Enter each person's name and selections. Everyone can see the submitted orders; the restaurant summary below shows combined items and quantities.</p>
 </section>
 <section class="panel">
 <h2>Menu</h2>
@@ -502,19 +502,19 @@ main.wrap .panel {
 <h2>Consolidated Group Order</h2>
 <p class="small">Orders are counted without displaying individual names. The item summary below shows the combined quantities for Alburs.</p>
 <div class="total"><span>Total orders placed</span><span id="orderCount">0</span></div>
-<h3 style="margin-top:16px">Individual Orders (Organizer View)</h3>
+<h3 style="margin-top:16px">Individual Orders (Shared View)</h3>
 <div class="order-list" id="individualOrders"><div class="empty">No orders added yet.</div></div>
 <h3 style="margin-top:16px">Master Item Summary (Restaurant View)</h3>
 <p class="small">Combined quantities and costs by menu item — ready for Alburs.</p>
 <div id="masterSummary"><div class="empty">Your item summary will appear here after orders are added.</div></div>
 <div class="total"><span>Grand total</span><span id="grandTotal">₱0</span></div>
-<div class="actions"><button class="action secondary" id="clearOrders">Clear all orders</button></div>
+
 <p aria-live="polite" class="small" id="orderStatus"></p>
 </section>
 <section class="panel poll">
 <h2>Manita-Manita Poll 🎁</h2>
 <p>Would you like us to have a Manita-Manita gift exchange during our Christmas get-together?</p>
-<p class="small">Organizer: record each person's response below. The totals update automatically.</p>
+<p class="small">Everyone can record or update a response. The shared totals update automatically.</p>
 <label for="pollPerson">Person’s name</label>
 <input id="pollPerson" placeholder="Enter name" type="text"/>
 <label for="pollChoice">Response</label>
@@ -527,9 +527,9 @@ main.wrap .panel {
 <div aria-live="polite" class="vote-counts" style="grid-template-columns:1fr">
 <div><strong id="yesCount">0</strong><span>People said YES to Manita-Manita</span></div>
 </div>
-<div class="actions"><button class="action secondary" id="clearVotes" type="button">Clear poll responses</button></div>
+
 <p aria-live="polite" class="small" id="pollStatus"></p>
-<p class="small">Responses are saved on this device/browser. For one combined count, have one organizer record everyone's answers here.</p>
+<p class="small">Responses are saved to the shared database and visible to everyone.</p>
 </section>
 <section class="panel" id="attendancePanel">
 <h2>Attendance Tracker</h2>
@@ -649,100 +649,94 @@ groups.forEach(([group,items])=>{
 function peso(n){return '₱'+n.toLocaleString('en-PH')}
 function selections(){return [...document.querySelectorAll('.qty input')].filter(x=>+x.value>0).map(x=>({name:x.dataset.name,qty:+x.value,price:+x.dataset.price}))}
 function update(){const total=selections().reduce((s,x)=>s+x.qty*x.price,0);document.getElementById('total').textContent=peso(total)}
-// Keep meal orders after refresh in this browser/device.
-const orderStoreKey='albursMealOrders2026';
-let orders=[];
-try {
- const savedOrders=JSON.parse(localStorage.getItem(orderStoreKey)||'[]');
- if(Array.isArray(savedOrders)) orders=savedOrders;
-} catch(e) { orders=[]; }
-function saveOrders(){
- try { localStorage.setItem(orderStoreKey,JSON.stringify(orders)); }
- catch(e) {
-  const status=document.getElementById('orderStatus');
-  if(status) status.textContent='Warning: this browser could not save orders. Check browser storage settings.';
- }
+// Shared records: Google Apps Script backend. Replace the URL after deploying the Apps Script.
+const SHARED_API_URL = 'https://script.google.com/macros/s/AKfycbyogTrzvleKMdlpeZhvB-rednkubSPD3PdaxlauDOuGIKzpGt-Ge_YXJOlivn80uHDO/exec';
+let orders = [], attendance = [], votes = [];
+function apiReady(){return SHARED_API_URL.startsWith('https://script.google.com/macros/s/') && SHARED_API_URL.endsWith('/exec')}
+function apiGet(){return apiJsonp('getAll');}
+
+async function apiPost(payload){
+ if(!apiReady()) throw new Error('The shared database has not been connected yet.');
+ const result=await apiJsonp('mutate',payload);
+ if(!result||!result.ok) throw new Error(result?.error||'The shared change could not be saved.');
+ return refreshShared();
 }
+function apiJsonp(action,payload){return new Promise((resolve,reject)=>{
+ const cb='ohanaCb_'+Date.now()+'_'+Math.floor(Math.random()*100000);const script=document.createElement('script');const timer=setTimeout(()=>{cleanup();reject(new Error('The shared database did not respond. Please try again.'))},20000);
+ function cleanup(){clearTimeout(timer);delete window[cb];script.remove()}
+ window[cb]=(data)=>{cleanup();resolve(data)};script.onerror=()=>{cleanup();reject(new Error('Could not contact the shared database.'))};
+ let url=SHARED_API_URL+'?action='+encodeURIComponent(action)+'&callback='+cb+'&_='+Date.now();if(payload)url+='&payload='+encodeURIComponent(JSON.stringify(payload));script.src=url;document.head.appendChild(script);
+ });}
 function renderOrders(){
  document.getElementById('orderCount').textContent=orders.length;
- const total=orders.reduce((sum,o)=>sum+o.total,0);
- document.getElementById('grandTotal').textContent=peso(total);
- const grouped={};
- orders.forEach(o=>o.items.forEach(x=>{
-  if(!grouped[x.name])grouped[x.name]={qty:0,price:x.price};
-  grouped[x.name].qty+=x.qty;
- }));
+ document.getElementById('grandTotal').textContent=peso(orders.reduce((sum,o)=>sum+Number(o.total||0),0));
+ const grouped={};orders.forEach(o=>(o.items||[]).forEach(x=>{if(!grouped[x.name])grouped[x.name]={qty:0,price:Number(x.price||0)};grouped[x.name].qty+=Number(x.qty||0)}));
  const individual=document.getElementById('individualOrders');individual.innerHTML='';
- if(!orders.length){individual.innerHTML='<div class="empty">No orders added yet.</div>';}
- else {orders.forEach((o,i)=>{
+ if(!orders.length) individual.innerHTML='<div class="empty">No orders added yet.</div>';
+ orders.forEach(o=>{
   const card=document.createElement('div');card.className='vote-row';card.style.display='block';
-  const heading=document.createElement('strong');heading.textContent=o.name+' — '+peso(o.total);card.appendChild(heading);
-  const detail=document.createElement('div');detail.className='small';detail.textContent=o.items.map(x=>x.qty+' × '+x.name).join(', ');card.appendChild(detail);
-  const remove=document.createElement('button');remove.type='button';remove.className='remove-order';remove.textContent='Remove';
-  remove.addEventListener('click',()=>{orders.splice(i,1);saveOrders();renderOrders();});
-  card.appendChild(remove);individual.appendChild(card);
- });}
- const summary=document.getElementById('masterSummary');summary.innerHTML='';
- if(!Object.keys(grouped).length){
-  summary.innerHTML='<div class="empty">Your item summary will appear here after orders are added.</div>';
- } else {
-  const table=document.createElement('table');table.className='summary-table';
-  table.innerHTML='<thead><tr><th>Item</th><th>Qty</th><th>Total</th></tr></thead><tbody></tbody>';
-  const body=table.querySelector('tbody');
-  Object.entries(grouped).forEach(([name,v])=>{
-   const tr=document.createElement('tr');
-   [name,String(v.qty),peso(v.qty*v.price)].forEach(t=>{
-    const td=document.createElement('td');td.textContent=t;tr.appendChild(td);
+  const heading=document.createElement('strong');heading.textContent=o.name+' — '+peso(Number(o.total||0));card.appendChild(heading);
+  const detail=document.createElement('div');detail.className='small';detail.textContent=(o.items||[]).map(x=>x.qty+' × '+x.name).join(', ');card.appendChild(detail);
+  const actions=document.createElement('div');actions.className='actions';actions.style.marginTop='10px';
+  const edit=document.createElement('button');edit.type='button';edit.className='action';edit.textContent='Edit Order';
+  const remove=document.createElement('button');remove.type='button';remove.className='action secondary';remove.textContent='Remove Order';
+  edit.addEventListener('click',()=>{
+   if(card.querySelector('.order-editor')) return;
+   const editor=document.createElement('div');editor.className='order-editor';editor.style.cssText='margin-top:12px;padding:12px;border:1px solid #cbd3cf;border-radius:10px;background:#fff';
+   const nameLabel=document.createElement('label');nameLabel.textContent='Name';nameLabel.style.display='block';
+   const nameInput=document.createElement('input');nameInput.type='text';nameInput.value=o.name;nameInput.style.cssText='width:100%;padding:9px;margin:5px 0 12px;border:1px solid #cbd3cf;border-radius:8px';nameLabel.appendChild(nameInput);editor.appendChild(nameLabel);
+   const current={};(o.items||[]).forEach(x=>current[x.name]=Number(x.qty||0));
+   const quantityInputs=[];
+   groups.forEach(group=>{
+    const groupTitle=document.createElement('strong');groupTitle.textContent=group[0];groupTitle.style.cssText='display:block;margin:10px 0 5px';editor.appendChild(groupTitle);
+    group[1].forEach(item=>{
+     const row=document.createElement('label');row.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 0';
+     const title=document.createElement('span');title.textContent=item[0]+' — '+peso(item[1]);
+     const input=document.createElement('input');input.type='number';input.min='0';input.step='1';input.value=current[item[0]]||0;input.style.cssText='width:76px;padding:7px;border:1px solid #cbd3cf;border-radius:7px';
+     row.append(title,input);editor.appendChild(row);quantityInputs.push({name:item[0],price:Number(item[1]),input});
+    });
    });
-   body.appendChild(tr);
+   const editorActions=document.createElement('div');editorActions.className='actions';editorActions.style.marginTop='12px';
+   const save=document.createElement('button');save.type='button';save.className='action';save.textContent='Save Changes';
+   const cancel=document.createElement('button');cancel.type='button';cancel.className='action secondary';cancel.textContent='Cancel';
+   save.addEventListener('click',async()=>{
+    const updatedName=nameInput.value.trim();
+    const items=quantityInputs.map(x=>({name:x.name,qty:Math.max(0,Math.floor(Number(x.input.value)||0)),price:x.price})).filter(x=>x.qty>0);
+    if(!updatedName){alert('Please enter a name.');return;}
+    if(!items.length){alert('Keep at least one menu item, or use Remove Order to delete this order.');return;}
+    const updated={...o,name:updatedName,items,total:items.reduce((sum,x)=>sum+x.qty*x.price,0),updatedAt:new Date().toISOString()};
+    save.disabled=true;save.textContent='Saving…';
+    try{await apiPost({action:'updateOrder',order:updated});}
+    catch(e){alert(e.message);save.disabled=false;save.textContent='Save Changes';}
+   });
+   cancel.addEventListener('click',()=>editor.remove());
+   editorActions.append(save,cancel);editor.appendChild(editorActions);card.appendChild(editor);
   });
-  summary.appendChild(table);
- }
+  remove.addEventListener('click',async()=>{
+   if(!confirm('Remove the order for '+o.name+'?'))return;
+   remove.disabled=true;
+   try{await apiPost({action:'deleteOrder',id:o.id});}
+   catch(e){alert(e.message);remove.disabled=false;}
+  });
+  actions.append(edit,remove);card.appendChild(actions);individual.appendChild(card);
+ });
+ const summary=document.getElementById('masterSummary');summary.innerHTML='';
+ if(!Object.keys(grouped).length){summary.innerHTML='<div class="empty">Your item summary will appear here after orders are added.</div>';return;}
+ const table=document.createElement('table');table.className='summary-table';table.innerHTML='<thead><tr><th>Item</th><th>Qty</th><th>Total</th></tr></thead><tbody></tbody>';const body=table.querySelector('tbody');
+ Object.entries(grouped).forEach(([name,v])=>{const tr=document.createElement('tr');[name,String(v.qty),peso(v.qty*v.price)].forEach(t=>{const td=document.createElement('td');td.textContent=t;tr.appendChild(td)});body.appendChild(tr)});summary.appendChild(table);
 }
-document.getElementById('addOrder').addEventListener('click',()=>{
- const name=document.getElementById('person').value.trim();
- const chosen=selections();
- if(!name){document.getElementById('status').textContent='Please enter the person’s name.';return}
- if(!chosen.length){document.getElementById('status').textContent='Please select at least one menu item.';return}
- orders.push({name,items:chosen,total:chosen.reduce((sum,x)=>sum+x.qty*x.price,0)});
- saveOrders();
- document.getElementById('person').value='';
- document.querySelectorAll('.qty input').forEach(x=>x.value=0);update();renderOrders();document.getElementById('status').textContent='Order added. You can enter the next person.';
-});
-document.getElementById('clearOrders').addEventListener('click',()=>{if(confirm('Clear every order in the consolidated list?')){orders.length=0;saveOrders();renderOrders();document.getElementById('orderStatus').textContent='All orders cleared.'}});
+function renderAttendance(){const box=document.getElementById('attendanceList');box.innerHTML='';let confirmed=0,pending=0;attendance.forEach(a=>{if(a.status==='Confirmed')confirmed+=Number(a.adults||0)+Number(a.kids||0);if(a.status==='Pending')pending+=Number(a.adults||0)+Number(a.kids||0);const row=document.createElement('div');row.className='tool-row';const info=document.createElement('div');info.textContent=a.name+' — '+a.status;const small=document.createElement('small');small.textContent=a.adults+' adult(s), '+a.kids+' child(ren)';info.appendChild(small);const del=document.createElement('button');del.className='remove-order';del.textContent='Remove';del.onclick=async()=>{if(!confirm('Remove attendance for '+a.name+'?'))return;try{await apiPost({action:'deleteAttendance',id:a.id})}catch(e){alert(e.message)}};row.append(info,del);box.appendChild(row)});if(!attendance.length)box.innerHTML='<div class="empty">No attendance recorded yet.</div>';document.getElementById('attConfirmed').textContent=confirmed;document.getElementById('attPending').textContent=pending;document.getElementById('attEntries').textContent=attendance.length}
+function renderVotes(){const counts={Yes:0,No:0,Maybe:0};votes.forEach(v=>{if(counts[v.choice]!==undefined)counts[v.choice]++});document.getElementById('yesCount').textContent=counts.Yes;}
+async function refreshShared(){const data=await apiGet();if(!data||!data.ok)throw new Error(data?.error||'Could not retrieve shared records.');orders=Array.isArray(data.orders)?data.orders:[];attendance=Array.isArray(data.attendance)?data.attendance:[];votes=Array.isArray(data.votes)?data.votes:[];renderOrders();renderAttendance();renderVotes();document.getElementById('orderStatus').textContent='Shared records are up to date.';return data}
+function showSharedError(e){document.getElementById('orderStatus').textContent=e.message;document.getElementById('pollStatus').textContent=e.message;}
+document.getElementById('addOrder').addEventListener('click',async()=>{const name=document.getElementById('person').value.trim(),chosen=selections();if(!name){document.getElementById('status').textContent='Please enter the person’s name.';return}if(!chosen.length){document.getElementById('status').textContent='Please select at least one menu item.';return}const order={id:crypto.randomUUID(),name,items:chosen,total:chosen.reduce((s,x)=>s+x.qty*x.price,0),createdAt:new Date().toISOString()};try{document.getElementById('status').textContent='Saving to shared orders…';await apiPost({action:'addOrder',order});document.getElementById('person').value='';document.querySelectorAll('.qty input').forEach(x=>x.value=0);update();document.getElementById('status').textContent='Order saved and shared with everyone.'}catch(e){showSharedError(e)}});
 document.getElementById('reset').addEventListener('click',()=>{document.querySelectorAll('.qty input').forEach(x=>x.value=0);document.querySelectorAll('input[name="manita"]').forEach(x=>x.checked=false);update();document.getElementById('status').textContent='Current selections cleared.'});
-const voteStoreKey='albursManitaVotes2026';
-let votes=[];
-try{votes=JSON.parse(localStorage.getItem(voteStoreKey)||'[]');if(!Array.isArray(votes))votes=[];}catch(e){votes=[];}
-function saveVotes(){try{localStorage.setItem(voteStoreKey,JSON.stringify(votes));}catch(e){}}
-function renderVotes(){
- const counts={Yes:0,No:0,Maybe:0};votes.forEach(v=>{if(counts[v.choice]!==undefined)counts[v.choice]++});
- document.getElementById('yesCount').textContent=counts.Yes;
- 
-}
-document.getElementById('recordVote').addEventListener('click',()=>{
- const name=document.getElementById('pollPerson').value.trim();
- const choice=document.getElementById('pollChoice').value;
- if(!name){document.getElementById('pollStatus').textContent='Please enter the person’s name.';return;}
- const existing=votes.findIndex(v=>v.name.toLowerCase()===name.toLowerCase());
- if(existing>=0){votes[existing]={name,choice};document.getElementById('pollStatus').textContent='Response updated for '+name+'.';}
- else{votes.push({name,choice});document.getElementById('pollStatus').textContent='Response recorded for '+name+'.';}
- document.getElementById('pollPerson').value='';saveVotes();renderVotes();
-});
-document.getElementById('clearVotes').addEventListener('click',()=>{
- if(confirm('Clear all Manita-Manita responses?')){votes=[];saveVotes();renderVotes();document.getElementById('pollStatus').textContent='Poll responses cleared.';}
-});
-renderVotes();
-renderOrders();
-// Organizer tools: persist locally in this browser.
-const readStore=(key)=>{try{return JSON.parse(localStorage.getItem(key)||'[]')}catch(e){return []}};
-const writeStore=(key,data)=>{try{localStorage.setItem(key,JSON.stringify(data))}catch(e){}};
-let attendance=readStore('albursAttendance2026');
+document.getElementById('recordVote').addEventListener('click',async()=>{const name=document.getElementById('pollPerson').value.trim(),choice=document.getElementById('pollChoice').value;if(!name){document.getElementById('pollStatus').textContent='Please enter the person’s name.';return}try{await apiPost({action:'upsertVote',vote:{id:'v_'+name.toLowerCase().replace(/[^a-z0-9]+/g,'_'),name,choice}});document.getElementById('pollPerson').value='';document.getElementById('pollStatus').textContent='Response saved and shared.'}catch(e){showSharedError(e)}});
 const val=id=>document.getElementById(id).value.trim();
-function renderAttendance(){const box=document.getElementById('attendanceList');box.innerHTML='';let confirmed=0,pending=0;attendance.forEach((a,i)=>{if(a.status==='Confirmed')confirmed+=a.adults+a.kids;if(a.status==='Pending')pending+=a.adults+a.kids;const row=document.createElement('div');row.className='tool-row';const info=document.createElement('div');info.textContent=a.name+' — '+a.status;const small=document.createElement('small');small.textContent=a.adults+' adult(s), '+a.kids+' child(ren)';info.appendChild(small);const del=document.createElement('button');del.className='remove-order';del.textContent='Remove';del.onclick=()=>{attendance.splice(i,1);writeStore('albursAttendance2026',attendance);renderAttendance()};row.append(info,del);box.appendChild(row)});if(!attendance.length)box.innerHTML='<div class="empty">No attendance recorded yet.</div>';document.getElementById('attConfirmed').textContent=confirmed;document.getElementById('attPending').textContent=pending;document.getElementById('attEntries').textContent=attendance.length}
-document.getElementById('addAttendance').onclick=()=>{const name=val('attName');if(!name)return alert('Please enter a name or household.');const entry={name,status:val('attStatus'),adults:Math.max(0,+val('attAdults')||0),kids:Math.max(0,+val('attKids')||0)};const i=attendance.findIndex(a=>a.name.toLowerCase()===name.toLowerCase());if(i>=0)attendance[i]=entry;else attendance.push(entry);writeStore('albursAttendance2026',attendance);document.getElementById('attName').value='';renderAttendance()};
-renderAttendance();
-update();
+document.getElementById('addAttendance').onclick=async()=>{const name=val('attName');if(!name)return alert('Please enter a name or household.');const entry={id:'a_'+name.toLowerCase().replace(/[^a-z0-9]+/g,'_'),name,status:val('attStatus'),adults:Math.max(0,+val('attAdults')||0),kids:Math.max(0,+val('attKids')||0)};try{await apiPost({action:'upsertAttendance',entry});document.getElementById('attName').value='';document.getElementById('orderStatus').textContent='Attendance saved and shared.'}catch(e){showSharedError(e)}};
+// Poll for updates so people see submissions made on other devices without manually refreshing.
+refreshShared().catch(showSharedError);setInterval(()=>refreshShared().catch(showSharedError),20000);update();
+
 </script>
 </body>
 </html>
